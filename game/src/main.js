@@ -1,162 +1,154 @@
-// Emberfall Duels — entry point: canvas loop, mouse + keyboard input,
-// demo-shot states (?shot=title|play|win|loss) and a playtest hook.
-import { W, H, LANES, LANE_W, LANE_Y, LANE_H, handLayout, END_TURN_BTN, PLAY_BTN, AGAIN_BTN } from './config.js';
+// Emberfall Duels entry point: canvas loop, mouse + keyboard input,
+// ?shot= demo states for screenshots, ?seed= for seeded duels, and
+// the window.__ember hook the headless playtest drives.
+
+import { W, H, BUTTONS, LANES, handLayout, inRect } from './config.js';
 import { Game } from './engine.js';
 import { render } from './render.js';
-import { sfx, setMuted, isMuted } from './audio.js';
+import { toggleMute, isMuted, sfx } from './audio.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const game = new Game();
+const status = document.getElementById('status');
 const params = new URLSearchParams(location.search);
 const shot = params.get('shot');
-const frozen = !!shot;
-if (shot) game.demo(shot === 'play' ? 'play' : shot);
-if (params.get('seed')) game.start(Number(params.get('seed')));
+const seedParam = Number(params.get('seed'));
 
-let startTime = performance.now();
+const game = new Game();
+if (shot) {
+  game.demo(shot);
+} else if (Number.isFinite(seedParam) && seedParam > 0) {
+  game.reset(seedParam);
+}
+
+// Screenshots freeze the ember drift so shots are reproducible.
+const frozen = shot ? 3.25 : null;
+let last = performance.now();
 function frame(now) {
-  const t = frozen ? 3.25 : (now - startTime) / 1000;
-  if (!frozen) game.tick(1 / 60);
-  render(ctx, game, t);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!frozen) game.tick(dt);
+  render(ctx, game, frozen !== null ? frozen : now / 1000);
+  if (status) status.textContent = game.message;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-function toGameCoords(event) {
+function startDuel() {
+  const seed = Number.isFinite(seedParam) && seedParam > 0
+    ? seedParam
+    : Math.floor(Math.random() * 1e9) + 1;
+  game.start(seed);
+  sfx.turn();
+}
+
+function canvasPos(event) {
   const rect = canvas.getBoundingClientRect();
   return {
     x: ((event.clientX - rect.left) / rect.width) * W,
     y: ((event.clientY - rect.top) / rect.height) * H,
   };
 }
-const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 
-function laneAt(p) {
-  for (let li = 0; li < 3; li++) {
-    if (p.x >= LANES[li].x && p.x <= LANES[li].x + LANE_W && p.y >= LANE_Y && p.y <= LANE_Y + LANE_H) return li;
-  }
-  return -1;
-}
-
-function handAt(p) {
-  const slots = handLayout(game.player.hand.length, 'player');
-  for (let i = slots.length - 1; i >= 0; i--) {
-    const s = { ...slots[i], y: slots[i].y - (i === game.selected ? 16 : 0) };
-    if (inside(p, s)) return i;
-  }
-  return -1;
-}
-
-function selectCard(i) {
-  if (game.phase !== 'player' || i < 0 || i >= game.player.hand.length) return;
-  const card = game.player.hand[i];
-  if (card.cost > game.player.energy) {
-    game.message = `${card.name} costs ${card.cost} — you have ${game.player.energy} energy.`;
-    sfx.error();
-    return;
-  }
-  game.selected = game.selected === i ? -1 : i;
-  if (game.selected >= 0) {
-    game.message = `${card.name} (${card.cost} energy, ${card.power} power) — choose a lane.`;
-    sfx.select();
-  }
-}
-
-function tryPlayLane(li) {
-  if (game.phase !== 'player' || li < 0) return;
-  if (game.selected < 0) {
-    game.message = 'Pick a card from your hand first.';
-    sfx.error();
-    return;
-  }
-  if (game.lanes[li].player) {
-    game.message = `${LANES[li].name} already holds your champion this round.`;
-    sfx.error();
-    return;
-  }
-  game.playCard('player', game.selected, li);
-}
+// END TURN button rect (below the energy gems in the right rail).
+const endTurnRect = BUTTONS.endTurn;
 
 canvas.addEventListener('pointermove', (event) => {
-  const p = toGameCoords(event);
-  game.hover = handAt(p);
+  const { x, y } = canvasPos(event);
+  game.hover = -1;
+  if (game.phase !== 'player') return;
+  handLayout(game.player.hand.length, 'player').forEach((rect, i) => {
+    if (inRect(x, y, rect)) game.hover = i;
+  });
 });
 
 canvas.addEventListener('pointerdown', (event) => {
-  const p = toGameCoords(event);
+  const { x, y } = canvasPos(event);
   if (game.phase === 'title') {
-    if (inside(p, PLAY_BTN)) game.start();
+    if (inRect(x, y, BUTTONS.play)) startDuel();
     return;
   }
   if (game.phase === 'win' || game.phase === 'loss') {
-    if (inside(p, AGAIN_BTN)) game.start();
+    if (inRect(x, y, BUTTONS.again)) startDuel();
     return;
   }
   if (game.phase !== 'player') return;
-  if (inside(p, END_TURN_BTN)) { game.endTurn(); return; }
-  const hi = handAt(p);
-  if (hi >= 0) { selectCard(hi); return; }
-  const li = laneAt(p);
-  if (li >= 0) tryPlayLane(li);
+  if (inRect(x, y, endTurnRect)) {
+    game.endTurn();
+    return;
+  }
+  const handRects = handLayout(game.player.hand.length, 'player');
+  for (let i = 0; i < handRects.length; i++) {
+    const rect = { ...handRects[i], y: handRects[i].y - (i === game.selected ? 16 : 0) };
+    if (inRect(x, y, rect)) {
+      game.selectCard(i);
+      return;
+    }
+  }
+  for (let l = 0; l < LANES.length; l++) {
+    if (inRect(x, y, LANES[l])) {
+      game.tryPlayLane(l);
+      return;
+    }
+  }
+  game.selected = -1;
 });
 
 window.addEventListener('keydown', (event) => {
-  const key = event.key.toLowerCase();
-  if (key === 'm') { setMuted(!isMuted()); return; }
-  if (key === 'r') { game.start(); return; }
-  if (game.phase === 'title') {
-    if (key === ' ' || key === 'enter') { event.preventDefault(); game.start(); }
+  const key = event.key;
+  if (key === 'm' || key === 'M') {
+    toggleMute();
+    game.message = isMuted() ? 'Sound muted. Press M to unmute.' : 'Sound on.';
     return;
   }
-  if (game.phase === 'win' || game.phase === 'loss') {
-    if (key === ' ' || key === 'enter') { event.preventDefault(); game.start(); }
+  if (game.phase === 'title' || game.phase === 'win' || game.phase === 'loss') {
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault();
+      startDuel();
+    }
+    return;
+  }
+  if (key === 'r' || key === 'R') {
+    startDuel();
     return;
   }
   if (game.phase !== 'player') return;
-  if (key >= '1' && key <= '7') selectCard(Number(key) - 1);
-  else if (key === 'q') tryPlayLane(0);
-  else if (key === 'w') tryPlayLane(1);
-  else if (key === 'e') tryPlayLane(2);
-  else if (key === 'arrowleft' || key === 'arrowright') {
+  if (key >= '1' && key <= '7') {
+    game.selectCard(Number(key) - 1);
+  } else if (key === 'q' || key === 'Q') {
+    game.tryPlayLane(0);
+  } else if (key === 'w' || key === 'W') {
+    game.tryPlayLane(1);
+  } else if (key === 'e' || key === 'E') {
+    game.tryPlayLane(2);
+  } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    event.preventDefault();
     const n = game.player.hand.length;
-    if (!n) return;
-    const cur = game.selected < 0 ? 0 : game.selected;
-    selectCard((cur + (key === 'arrowright' ? 1 : -1) + n) % n);
-  } else if (key === 'enter' || key === ' ') {
+    if (n === 0) return;
+    const dir = key === 'ArrowRight' ? 1 : -1;
+    let next = game.selected < 0 ? (dir > 0 ? 0 : n - 1) : game.selected;
+    for (let step = 0; step < n; step++) {
+      next = (next + dir + n) % n;
+      if (game.player.hand[next].cost <= game.player.energy) break;
+    }
+    game.selected = -1;
+    game.selectCard(next);
+  } else if (key === 'Enter' || key === ' ') {
     event.preventDefault();
     game.endTurn();
-  } else if (key === 'escape') {
+  } else if (key === 'Escape') {
     game.selected = -1;
+    game.message = 'Selection cleared.';
   }
 });
 
-// Playtest / automation hook (also handy in the browser console).
+// Playtest / debugging hook.
 window.__ember = {
   game,
-  state: game,
+  state: () => game.phase,
   start: (seed) => game.start(seed),
-  selectCard,
-  tryPlayLane,
+  selectCard: (i) => game.selectCard(i),
+  tryPlayLane: (l) => game.tryPlayLane(l),
   endTurn: () => game.endTurn(),
-  // Greedy auto-player used by the headless playtest: commit the best
-  // affordable card to its best lane until nothing playable remains.
-  autoPlayRound() {
-    let guard = 0;
-    while (guard++ < 6) {
-      let best = null;
-      game.player.hand.forEach((card, hi) => {
-        LANES.forEach((lane, li) => {
-          if (!game.canPlay('player', hi, li)) return;
-          const mine = card.power + (card.suit === lane.suit ? 2 : card.suit === 'void' ? 1 : 0);
-          const theirs = game.lanes[li].opp ? game.lanes[li].opp.power : 0;
-          const value = mine * 1.6 - card.cost * 0.5 + (mine > theirs ? 4 : -2);
-          if (!best || value > best.value) best = { hi, li, value };
-        });
-      });
-      if (!best || best.value <= 0) break;
-      if (!game.playCard('player', best.hi, best.li)) break;
-      if (game.phase === 'win' || game.phase === 'loss') break;
-    }
-  },
+  autoPlayRound: () => game.autoPlayRound(),
 };

@@ -1,268 +1,328 @@
-// Emberfall Duels — scene rendering: title, the duel table, win/loss.
-// Canvas is 1280x480 (the screenshot gate size), so the table is a wide
-// lantern-lit stage: hero rails left/right, hands top/bottom, lanes centre.
+// Emberfall Duels rendering: the duel table (both hands face-up),
+// title screen and win/loss panels, all on the 1280x480 canvas.
+
 import {
-  W, H, LANES, LANE_W, LANE_Y, LANE_H, SUITS, MAX_ROUNDS,
-  handLayout, laneSlot, END_TURN_BTN, PLAY_BTN, AGAIN_BTN, freshCard,
+  W, H, SUITS, SUIT_KEYS, LANES, MAX_ROUNDS, BUTTONS,
+  handLayout, laneSlot, freshCard,
 } from './config.js';
 import {
-  rr, text, drawBackground, drawSuitIcon, drawCard, drawPortrait,
-  drawHeart, drawStar, drawGem,
+  rr, text, fitText, drawBackground, drawSuitIcon, drawPortrait,
+  drawCard, drawHeart, drawStar, drawGem,
 } from './art.js';
 import { effPower } from './engine.js';
 import { isMuted } from './audio.js';
 
-const GOLD = '#e8be6e';
-const CREAM = '#fff3d6';
-const DIM = '#b8c9c4';
+const CREAM = '#fdf3d8';
+const GOLD = '#ffd24d';
+const MUTED = '#b8c8c4';
 
-function panel(ctx, x, y, w, h, fill = 'rgba(8,22,28,0.82)') {
-  ctx.fillStyle = fill;
-  rr(ctx, x, y, w, h, 12); ctx.fill();
-  ctx.strokeStyle = 'rgba(232,190,110,0.55)'; ctx.lineWidth = 1.6;
-  rr(ctx, x, y, w, h, 12); ctx.stroke();
-}
-
-function lifeBar(ctx, x, y, w, life, maxLife) {
-  ctx.fillStyle = 'rgba(255,243,214,0.20)';
-  rr(ctx, x, y, w, 13, 6); ctx.fill();
-  const frac = Math.max(0, Math.min(1, life / maxLife));
-  const g = ctx.createLinearGradient(x, y, x + w, y);
-  g.addColorStop(0, frac > 0.35 ? '#ff8a5c' : '#ff4c4c');
-  g.addColorStop(1, '#ffd76e');
-  ctx.fillStyle = g;
-  if (frac > 0) { rr(ctx, x + 1.5, y + 1.5, (w - 3) * frac, 10, 5); ctx.fill(); }
-  drawHeart(ctx, x + 11, y + 6.5, 6.5, '#fff3d6');
-  text(ctx, `${Math.max(0, life)} / ${maxLife}`, x + w / 2 + 8, y + 7, 11.5, '#fff8e6');
-}
-
-function heroRail(ctx, game, side) {
-  const d = side === 'player' ? game.player : game.opp;
-  const y = side === 'player' ? 322 : 48;
-  panel(ctx, 14, y, 182, 140);
-  drawPortrait(ctx, side === 'player' ? 'you' : 'mira', 58, y + 46, 36);
-  text(ctx, side === 'player' ? 'YOU' : 'MIRA', 132, y + 30, 19, CREAM);
-  text(ctx, side === 'player' ? 'Lantern Keeper' : 'the Ash Seer', 132, y + 50, 11.5, DIM, 'center', 600, 'Verdana, sans-serif');
-  lifeBar(ctx, 26, y + 92, 158, d.life, d.maxLife);
-  // Lane stars + deck count.
-  drawStar(ctx, 40, y + 124, 9, '#ffd76e');
-  text(ctx, `× ${d.stars} lane stars`, 96, y + 124, 12, CREAM, 'center', 700, 'Verdana, sans-serif');
-  text(ctx, `deck ${d.deck.length}`, 164, y + 124, 11, DIM, 'center', 600, 'Verdana, sans-serif');
-}
-
-function drawLane(ctx, game, li, t) {
-  const lane = LANES[li];
-  const state = game.lanes[li];
-  const suit = SUITS[lane.suit];
-  const selectedCard = game.selected >= 0 ? game.player.hand[game.selected] : null;
-  const playable = game.phase === 'player' && selectedCard && !state.player
-    && selectedCard.cost <= game.player.energy;
+function panel(ctx, x, y, w, h, fill = 'rgba(8,24,32,0.82)') {
   ctx.save();
-  if (state.flash > 0) {
-    ctx.shadowColor = suit.color;
-    ctx.shadowBlur = 26 * state.flash;
-  }
-  const g = ctx.createLinearGradient(lane.x, LANE_Y, lane.x, LANE_Y + LANE_H);
-  g.addColorStop(0, 'rgba(10,26,32,0.88)');
-  g.addColorStop(1, 'rgba(10,26,32,0.66)');
-  ctx.fillStyle = g;
-  rr(ctx, lane.x, LANE_Y, LANE_W, LANE_H, 14); ctx.fill();
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = playable ? '#ffd76e' : suit.color;
-  ctx.lineWidth = playable ? 3 : 1.8;
-  if (playable) ctx.setLineDash([8, 5]);
-  rr(ctx, lane.x, LANE_Y, LANE_W, LANE_H, 14); ctx.stroke();
-  ctx.setLineDash([]);
-  // Header: suit icon, lane name, attunement.
-  drawSuitIcon(ctx, lane.suit, lane.x + 26, LANE_Y + 20, 11, suit.color);
-  text(ctx, lane.name, lane.x + LANE_W / 2 + 8, LANE_Y + 20, 15.5, CREAM);
-  text(ctx, `${suit.name} cards +2 · VOID +1`, lane.x + LANE_W / 2, LANE_Y + 38, 10.5, DIM, 'center', 600, 'Verdana, sans-serif');
-
-  for (const side of ['opp', 'player']) {
-    const slot = laneSlot(li, side);
-    const card = state[side];
-    if (card) {
-      drawCard(ctx, card, slot.x, slot.y, slot.w, slot.h, { effPower: effPower(card, li) });
-    } else {
-      ctx.strokeStyle = side === 'player' && playable ? '#ffd76e' : 'rgba(255,243,214,0.35)';
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([6, 5]);
-      rr(ctx, slot.x, slot.y, slot.w, slot.h, 8); ctx.stroke();
-      ctx.setLineDash([]);
-      drawSuitIcon(ctx, lane.suit, slot.x + slot.w / 2, slot.y + slot.h / 2 - 12, 15, 'rgba(255,243,214,0.4)');
-      text(ctx, side === 'player' ? 'YOUR' : "MIRA'S", slot.x + slot.w / 2, slot.y + slot.h / 2 + 16, 10, 'rgba(255,243,214,0.55)');
-      text(ctx, 'CHAMPION', slot.x + slot.w / 2, slot.y + slot.h / 2 + 29, 10, 'rgba(255,243,214,0.55)');
-    }
-  }
-  // Centre VS + live power totals.
-  const cx = lane.x + LANE_W / 2;
-  const mine = effPower(state.player, li);
-  const theirs = effPower(state.opp, li);
-  ctx.fillStyle = 'rgba(7,16,24,0.9)';
-  ctx.beginPath(); ctx.arc(cx, LANE_Y + 98, 27, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = GOLD; ctx.lineWidth = 1.8; ctx.stroke();
-  text(ctx, 'VS', cx, LANE_Y + 98, 17, GOLD);
-  text(ctx, String(theirs), cx - 34, LANE_Y + 98, 21, theirs > mine ? '#ff8a7a' : CREAM);
-  text(ctx, String(mine), cx + 34, LANE_Y + 98, 21, mine > theirs ? '#9be15d' : CREAM);
-  if (state.winner && state.winner !== 'none') {
-    const label = state.winner === 'tie' ? 'DRAW' : state.winner === 'player' ? 'YOU WIN ★' : 'MIRA WINS ★';
-    ctx.fillStyle = state.winner === 'player' ? 'rgba(30,122,52,0.92)' : state.winner === 'opp' ? 'rgba(161,38,34,0.92)' : 'rgba(90,70,30,0.92)';
-    rr(ctx, cx - 62, LANE_Y + LANE_H - 30, 124, 24, 8); ctx.fill();
-    text(ctx, label, cx, LANE_Y + LANE_H - 17.5, 13, '#ffffff');
-  } else {
-    text(ctx, mine === theirs ? 'even — both singed' : mine > theirs ? `you lead by ${mine - theirs}` : `Mira leads by ${theirs - mine}`,
-      cx, LANE_Y + LANE_H - 17, 11, DIM, 'center', 600, 'Verdana, sans-serif');
-  }
+  rr(ctx, x, y, w, h, 12);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212,175,55,0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
   ctx.restore();
 }
 
-function drawHands(ctx, game, t) {
-  // Mira's open hand (the Seer's table: nothing is hidden).
-  const oppSlots = handLayout(game.opp.hand.length, 'opp');
-  game.opp.hand.forEach((card, i) => {
-    const s = oppSlots[i];
-    drawCard(ctx, card, s.x, s.y, s.w, s.h, { dim: card.cost > game.opp.maxEnergy });
+function lifeBar(ctx, hero, x, y, w) {
+  const frac = Math.max(0, Math.min(1, hero.life / hero.maxLife));
+  ctx.save();
+  rr(ctx, x, y, w, 13, 6);
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fill();
+  if (frac > 0) {
+    rr(ctx, x + 1, y + 1, Math.max(10, (w - 2) * frac), 11, 5);
+    const g = ctx.createLinearGradient(x, y, x + w, y);
+    if (frac <= 0.35) { g.addColorStop(0, '#c0392b'); g.addColorStop(1, '#e74c3c'); }
+    else { g.addColorStop(0, '#ff7a3c'); g.addColorStop(1, '#ffd24d'); }
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(255,233,184,0.7)';
+  ctx.lineWidth = 1;
+  rr(ctx, x, y, w, 13, 6);
+  ctx.stroke();
+  drawHeart(ctx, x + 11, y + 6.5, 11, '#fff');
+  text(ctx, `${Math.max(0, hero.life)} / ${hero.maxLife}`, x + w / 2 + 6, y + 7, 11, CREAM,
+    { font: 'Verdana, sans-serif', weight: 'bold' });
+  ctx.restore();
+}
+
+function heroRail(ctx, game, side, y) {
+  const hero = game[side];
+  const mira = side === 'opp';
+  panel(ctx, 14, y, 182, 140);
+  drawPortrait(ctx, side, 58, y + 46, 36);
+  text(ctx, mira ? 'MIRA' : 'YOU', 139, y + 32, 19, CREAM, { weight: 'bold' });
+  text(ctx, mira ? 'the Ash Seer' : 'Lantern Keeper', 139, y + 54, 10.5, MUTED, { font: 'Verdana, sans-serif' });
+  lifeBar(ctx, hero, 26, y + 92, 158);
+  drawStar(ctx, 36, y + 124, 8, GOLD);
+  text(ctx, `× ${hero.stars} lane stars`, 92, y + 125, 12, CREAM, { font: 'Verdana, sans-serif' });
+  text(ctx, `deck ${hero.deck.length}`, 158, y + 125, 11, MUTED, { font: 'Verdana, sans-serif' });
+  // Floating damage / heal text over the rail.
+  game.floaters.filter((f) => f.side === side).forEach((f, i) => {
+    const rise = (1.4 - f.life) * 18;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, f.life);
+    text(ctx, f.text, 105, y + 78 - rise - i * 16, 17, f.color, { weight: 'bold', glow: 'rgba(0,0,0,0.8)', glowBlur: 6 });
+    ctx.restore();
   });
-  // Your hand.
-  const slots = handLayout(game.player.hand.length, 'player');
-  game.player.hand.forEach((card, i) => {
-    const s = slots[i];
-    const selected = i === game.selected;
-    const hovered = i === game.hover && game.phase === 'player';
-    drawCard(ctx, card, s.x, s.y, s.w, s.h, {
-      selected,
-      lift: selected ? 16 : hovered ? 8 : 0,
-      dim: game.phase === 'player' && card.cost > game.player.energy,
+}
+
+function wrapText(ctx, str, maxW, size) {
+  ctx.save();
+  ctx.font = `${size}px Verdana, sans-serif`;
+  const words = str.split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const trial = line ? `${line} ${word}` : word;
+    if (ctx.measureText(trial).width > maxW && line) { lines.push(line); line = word; }
+    else line = trial;
+  }
+  if (line) lines.push(line);
+  ctx.restore();
+  return lines;
+}
+
+function drawLogPanel(ctx, game) {
+  panel(ctx, 14, 198, 182, 114);
+  text(ctx, 'DUEL LOG', 105, 214, 12, GOLD, { font: 'Verdana, sans-serif', weight: 'bold' });
+  game.log.slice(0, 3).forEach((entry, i) => {
+    const lines = wrapText(ctx, entry, 162, 9.5).slice(0, 2);
+    lines.forEach((line, j) => {
+      text(ctx, line, 24, 234 + i * 27 + j * 12, 9.5, i === 0 ? CREAM : MUTED,
+        { font: 'Verdana, sans-serif', align: 'left' });
     });
+  });
+}
+
+function drawRulesPanel(ctx) {
+  panel(ctx, 1084, 198, 182, 114);
+  text(ctx, 'HOW LANES WORK', 1175, 214, 12, GOLD, { font: 'Verdana, sans-serif', weight: 'bold' });
+  const lines = [
+    'Matching suit +2 power',
+    'VOID is wild: +1 anywhere',
+    'Winner deals half the',
+    'difference (max 4) ★',
+    'Most life after 8 rounds;',
+    'lane stars break ties',
+  ];
+  lines.forEach((line, i) => {
+    text(ctx, line, 1175, 234 + i * 13.5, 10.5, CREAM, { font: 'Verdana, sans-serif' });
   });
 }
 
 function drawRightRail(ctx, game) {
   panel(ctx, 1084, 48, 182, 140);
-  text(ctx, `ROUND ${game.round} / ${MAX_ROUNDS}`, 1175, 72, 17, CREAM);
-  text(ctx, 'SCORE', 1175, 98, 10.5, DIM);
-  text(ctx, String(game.score), 1175, 120, 26, '#ffd76e');
-  // Round pips.
+  text(ctx, `ROUND ${game.round} / ${MAX_ROUNDS}`, 1175, 68, 15, CREAM, { weight: 'bold' });
+  text(ctx, 'SCORE', 1175, 92, 11, MUTED, { font: 'Verdana, sans-serif', weight: 'bold' });
+  text(ctx, String(game.score), 1175, 116, 30, GOLD, { weight: 'bold', glow: 'rgba(255,170,40,0.6)', glowBlur: 10 });
   for (let i = 0; i < MAX_ROUNDS; i++) {
-    ctx.fillStyle = i < game.round ? '#ffd76e' : 'rgba(255,243,214,0.25)';
-    ctx.beginPath(); ctx.arc(1122 + i * 15, 146, 4.6, 0, Math.PI * 2); ctx.fill();
+    const px = 1112 + i * 18;
+    ctx.beginPath();
+    ctx.arc(px, 142, 6, 0, Math.PI * 2);
+    ctx.fillStyle = i < game.round ? '#ffd24d' : 'rgba(160,170,180,0.35)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,233,184,0.6)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
-  text(ctx, `damage dealt ${game.damageDealt}`, 1175, 168, 11, DIM, 'center', 600, 'Verdana, sans-serif');
+  text(ctx, `damage dealt ${game.damageDealt}`, 1175, 168, 11, MUTED, { font: 'Verdana, sans-serif' });
 
-  // Energy + end turn.
   panel(ctx, 1084, 322, 182, 140);
-  text(ctx, 'YOUR ENERGY', 1175, 342, 11, DIM);
-  const maxE = Math.max(game.player.maxEnergy, 1);
-  for (let i = 0; i < maxE; i++) {
-    drawGem(ctx, 1175 + (i - (maxE - 1) / 2) * 21, 364, 14, i < game.player.energy);
+  text(ctx, 'YOUR ENERGY', 1175, 340, 11, MUTED, { font: 'Verdana, sans-serif', weight: 'bold' });
+  const gems = Math.max(game.player.maxEnergy, 1);
+  for (let i = 0; i < gems; i++) {
+    drawGem(ctx, 1175 + (i - (gems - 1) / 2) * 22, 358, 9, i < game.player.energy);
   }
+  const btn = BUTTONS.endTurn;
   const active = game.phase === 'player';
-  const b = END_TURN_BTN;
-  const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-  g.addColorStop(0, active ? '#ff9a4c' : '#5a4a3a');
-  g.addColorStop(1, active ? '#c24e12' : '#3a3026');
+  ctx.save();
+  if (active) { ctx.shadowColor = 'rgba(255,150,50,0.8)'; ctx.shadowBlur = 14; }
+  rr(ctx, btn.x, btn.y, btn.w, btn.h, 12);
+  const g = ctx.createLinearGradient(btn.x, btn.y, btn.x, btn.y + btn.h);
+  if (active) { g.addColorStop(0, '#ffb347'); g.addColorStop(1, '#e85d1f'); }
+  else { g.addColorStop(0, '#5a6a72'); g.addColorStop(1, '#3a464e'); }
   ctx.fillStyle = g;
-  rr(ctx, b.x, b.y, b.w, b.h, 12); ctx.fill();
-  ctx.strokeStyle = active ? '#ffe9b8' : 'rgba(255,233,184,0.35)'; ctx.lineWidth = 2;
-  rr(ctx, b.x, b.y, b.w, b.h, 12); ctx.stroke();
-  text(ctx, game.phase === 'ai' ? 'MIRA PLAYS…' : game.phase === 'clash' ? 'CLASHING!' : 'END TURN ⚔',
-    b.x + b.w / 2, b.y + b.h / 2, 18, '#ffffff');
-  text(ctx, 'Enter ↵', b.x + b.w / 2, b.y + b.h + 16, 10.5, DIM, 'center', 600, 'Verdana, sans-serif');
+  ctx.fill();
+  ctx.strokeStyle = '#ffe9b8';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.restore();
+  const label = game.phase === 'ai' ? 'MIRA PLAYS…'
+    : game.phase === 'clash' ? 'CLASHING!'
+    : 'END TURN ⚔';
+  text(ctx, label, btn.x + btn.w / 2, btn.y + btn.h / 2, 19, '#ffffff', { weight: 'bold' });
+  text(ctx, 'Enter ↵', 1175, 452, 11, MUTED, { font: 'Verdana, sans-serif' });
 }
 
-function drawCentreStrip(ctx, game) {
-  // Message banner above the lanes, log below the opponent hand is folded
-  // into the left rail gap; keep the table itself uncluttered.
-  panel(ctx, 14, 198, 182, 114, 'rgba(8,22,28,0.72)');
-  text(ctx, 'DUEL LOG', 105, 214, 10.5, GOLD);
-  game.log.slice(0, 3).forEach((line, i) => {
-    wrapText(ctx, line, 24, 232 + i * 27, 164, 9.5, DIM);
-  });
-  panel(ctx, 1084, 198, 182, 114, 'rgba(8,22,28,0.72)');
-  text(ctx, 'HOW LANES WORK', 1175, 214, 10.5, GOLD);
-  const lines = [
-    'Matching suit +2 power',
-    'VOID is wild: +1 anywhere',
-    'Lane loser takes half the',
-    'power difference as ♥',
-    'Most life after 8 rounds',
-    'wins — stars break ties',
-  ];
-  lines.forEach((line, i) => text(ctx, line, 1175, 234 + i * 15.5, 10.5, DIM, 'center', 600, 'Verdana, sans-serif'));
-}
+function drawLane(ctx, game, laneIndex) {
+  const lane = game.lanes[laneIndex];
+  const def = lane.def;
+  const suit = SUITS[def.suit];
+  const selectedCard = game.selected >= 0 ? game.player.hand[game.selected] : null;
+  const playable = game.phase === 'player' && selectedCard && !lane.player
+    && selectedCard.cost <= game.player.energy;
 
-function wrapText(ctx, s, x, y, maxW, size, color) {
-  ctx.font = `600 ${size}px Verdana, sans-serif`;
-  const words = s.split(' ');
-  let line = '';
-  let yy = y;
-  for (const word of words) {
-    const testLine = line ? `${line} ${word}` : word;
-    if (ctx.measureText(testLine).width > maxW && line) {
-      text(ctx, line, x, yy, size, color, 'left', 600, 'Verdana, sans-serif');
-      yy += size + 3;
-      line = word;
-      if (yy > y + size + 4) return;
-    } else line = testLine;
+  ctx.save();
+  rr(ctx, def.x, def.y, def.w, def.h, 14);
+  ctx.fillStyle = 'rgba(6,18,26,0.78)';
+  ctx.fill();
+  ctx.strokeStyle = playable ? GOLD : suit.color;
+  ctx.lineWidth = playable ? 3 : 2;
+  if (playable) ctx.setLineDash([8, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  drawSuitIcon(ctx, def.suit, def.x + 34, def.y + 20, 22);
+  text(ctx, def.name, def.x + def.w / 2 + 12, def.y + 20, 15.5, CREAM, { weight: 'bold' });
+  text(ctx, `${suit.name} cards +2 · VOID +1`, def.x + def.w / 2, def.y + 38, 10, MUTED,
+    { font: 'Verdana, sans-serif' });
+
+  for (const side of ['opp', 'player']) {
+    const slot = laneSlot(def, side);
+    const card = lane[side];
+    if (card) {
+      drawCard(ctx, card, slot.x, slot.y, slot.w, slot.h, { effPower: effPower(card, def) });
+    } else {
+      ctx.save();
+      rr(ctx, slot.x, slot.y, slot.w, slot.h, 8);
+      ctx.fillStyle = 'rgba(255,255,255,0.04)';
+      ctx.fill();
+      ctx.strokeStyle = side === 'player' && playable ? GOLD : 'rgba(200,220,220,0.4)';
+      ctx.lineWidth = side === 'player' && playable ? 2.4 : 1.4;
+      ctx.setLineDash([6, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 0.55;
+      drawSuitIcon(ctx, def.suit, slot.x + slot.w / 2, slot.y + 34, 30);
+      ctx.globalAlpha = 1;
+      text(ctx, side === 'player' ? 'YOUR' : "MIRA'S", slot.x + slot.w / 2, slot.y + 66, 10, MUTED,
+        { font: 'Verdana, sans-serif', weight: 'bold' });
+      text(ctx, 'CHAMPION', slot.x + slot.w / 2, slot.y + 80, 10, MUTED,
+        { font: 'Verdana, sans-serif', weight: 'bold' });
+      ctx.restore();
+    }
   }
-  if (line) text(ctx, line, x, yy, size, color, 'left', 600, 'Verdana, sans-serif');
+
+  // VS medallion with live power totals either side.
+  const vx = def.x + 140;
+  const vy = 250;
+  const pEff = effPower(lane.player, def);
+  const oEff = effPower(lane.opp, def);
+  const total = (value, x, leading, trailing) => {
+    text(ctx, String(value), x, vy, 20,
+      leading ? '#7ed957' : trailing ? '#ff9d8a' : CREAM, { weight: 'bold' });
+  };
+  total(oEff, vx - 36, oEff > pEff, oEff < pEff);
+  total(pEff, vx + 36, pEff > oEff, pEff < oEff);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(vx, vy, 27, 0, Math.PI * 2);
+  const vg = ctx.createRadialGradient(vx - 8, vy - 8, 4, vx, vy, 28);
+  vg.addColorStop(0, '#3d5a66');
+  vg.addColorStop(1, '#16262e');
+  ctx.fillStyle = vg;
+  ctx.fill();
+  ctx.strokeStyle = '#d4af37';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+  text(ctx, 'VS', vx, vy, 17, GOLD, { weight: 'bold' });
+
+  // Footer: live lead, or the winner banner after the clash.
+  const fy = def.y + def.h - 12;
+  if (lane.winner && (game.phase === 'clash' || game.phase === 'win' || game.phase === 'loss')) {
+    const banner = lane.winner === 'player' ? 'YOU WIN ★'
+      : lane.winner === 'opp' ? 'MIRA WINS ★' : 'DRAW';
+    const color = lane.winner === 'player' ? '#7ed957'
+      : lane.winner === 'opp' ? '#ff8fa3' : MUTED;
+    text(ctx, banner, def.x + def.w / 2, fy, 14, color, { weight: 'bold' });
+  } else if (lane.player || lane.opp) {
+    const lead = pEff === oEff ? 'even — both singed'
+      : pEff > oEff ? `you lead by ${pEff - oEff}` : `Mira leads by ${oEff - pEff}`;
+    text(ctx, lead, def.x + def.w / 2, fy, 11.5, MUTED, { font: 'Verdana, sans-serif' });
+  } else {
+    text(ctx, 'an empty lane sings to no one', def.x + def.w / 2, fy, 11, MUTED,
+      { font: 'Verdana, sans-serif' });
+  }
+}
+
+function drawHands(ctx, game) {
+  // Mira's hand, face-up: she is the Ash Seer and hides nothing.
+  handLayout(game.opp.hand.length, 'opp').forEach((rect, i) => {
+    const card = game.opp.hand[i];
+    drawCard(ctx, card, rect.x, rect.y, rect.w, rect.h,
+      { dim: card.cost > game.opp.maxEnergy });
+  });
+  // Your hand; selected lifts 16px, hover lifts 8px.
+  handLayout(game.player.hand.length, 'player').forEach((rect, i) => {
+    const card = game.player.hand[i];
+    const lift = i === game.selected ? 16 : i === game.hover && game.phase === 'player' ? 8 : 0;
+    drawCard(ctx, card, rect.x, rect.y - lift, rect.w, rect.h, {
+      selected: i === game.selected,
+      dim: card.cost > game.player.energy && game.phase === 'player',
+    });
+    text(ctx, String(i + 1), rect.x + rect.w / 2, rect.y + rect.h + 6 - lift, 9, MUTED,
+      { font: 'Verdana, sans-serif' });
+  });
+}
+
+function drawParticles(ctx, game) {
+  for (const p of game.particles) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
+    ctx.fillStyle = SUITS[p.suit].color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
 export function drawTable(ctx, game, t) {
-  drawBackground(ctx, t, game.phase === 'loss' ? 'loss' : 'duel');
-  // Top strip: title + controls.
-  text(ctx, '✦ EMBERFALL DUELS ✦', 105, 24, 15, GOLD);
-  panel(ctx, 380, 6, 520, 30, 'rgba(8,22,28,0.78)');
-  text(ctx, game.message, 640, 21.5, 14.5, CREAM);
-  text(ctx, isMuted() ? 'M unmute · R restart' : '1–7 · Q/W/E · Enter · M mute',
-    1175, 24, 11, DIM, 'center', 600, 'Verdana, sans-serif');
+  drawBackground(ctx, t, game.phase === 'loss' ? 'loss' : 'normal');
+  text(ctx, '✦ EMBERFALL DUELS ✦', 105, 24, 17, GOLD, { weight: 'bold' });
+  panel(ctx, 380, 6, 520, 30, 'rgba(8,24,32,0.72)');
+  fitText(ctx, game.message, 640, 21, 13.5, 500, CREAM, { font: 'Verdana, sans-serif' });
+  text(ctx, `1–7 · Q/W/E · Enter · M ${isMuted() ? 'unmute' : 'mute'}`, 1175, 24, 11.5, MUTED,
+    { font: 'Verdana, sans-serif' });
 
-  heroRail(ctx, game, 'opp');
-  heroRail(ctx, game, 'player');
+  heroRail(ctx, game, 'opp', 48);
+  heroRail(ctx, game, 'player', 322);
+  drawLogPanel(ctx, game);
+  drawRulesPanel(ctx);
   drawRightRail(ctx, game);
-  drawCentreStrip(ctx, game);
-  for (let li = 0; li < 3; li++) drawLane(ctx, game, li, t);
-  drawHands(ctx, game, t);
-
-  // Particles + floaters.
-  for (const p of game.particles) {
-    ctx.globalAlpha = Math.max(0, p.life / p.max);
-    ctx.fillStyle = p.color;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  for (const f of game.floaters) {
-    const x = 105;
-    const y = (f.side === 'opp' ? 86 : 360) - f.age * 26;
-    ctx.globalAlpha = Math.max(0, 1 - f.age / 1.6);
-    text(ctx, f.text, x, y, 19, f.color);
-  }
-  ctx.globalAlpha = 1;
+  for (let i = 0; i < 3; i++) drawLane(ctx, game, i);
+  drawHands(ctx, game);
+  drawParticles(ctx, game);
 }
 
-const HERO_CARDS = ['umbral-dragon', 'emberwing-roc', 'glass-leviathan', 'ancient-treant', 'eclipse-panther'];
+const FAN = ['umbral-dragon', 'emberwing-roc', 'glass-leviathan', 'ancient-treant', 'eclipse-panther'];
 
 export function drawTitle(ctx, game, t) {
-  drawBackground(ctx, t);
-  drawPortrait(ctx, 'mira', 118, 128, 74);
-  text(ctx, 'MIRA, THE ASH SEER', 118, 222, 13, CREAM);
-  text(ctx, 'she lays both hands face-up', 118, 242, 11, DIM, 'center', 600, 'Verdana, sans-serif');
-  drawPortrait(ctx, 'you', 1162, 128, 74);
-  text(ctx, 'YOU, LANTERN KEEPER', 1162, 222, 13, CREAM);
-  text(ctx, 'twenty-six hearts of lantern-light', 1162, 242, 11, DIM, 'center', 600, 'Verdana, sans-serif');
+  drawBackground(ctx, t, 'normal');
+  drawPortrait(ctx, 'opp', 118, 128, 74);
+  text(ctx, 'MIRA, THE ASH SEER', 118, 222, 14, CREAM, { weight: 'bold' });
+  text(ctx, 'she lays both hands face-up', 118, 242, 11, MUTED, { font: 'Verdana, sans-serif' });
+  drawPortrait(ctx, 'player', 1162, 128, 74);
+  text(ctx, 'YOU, LANTERN KEEPER', 1162, 222, 14, CREAM, { weight: 'bold' });
+  text(ctx, 'twenty-six hearts of lantern-light', 1162, 242, 11, MUTED, { font: 'Verdana, sans-serif' });
 
-  text(ctx, '✦  C A R D S   O F   T H E   A S H E N   C O U R T  ✦', 640, 52, 14, GOLD);
-  ctx.save();
-  ctx.shadowColor = 'rgba(255,140,60,0.75)';
-  ctx.shadowBlur = 26;
-  text(ctx, 'EMBERFALL', 640, 108, 74, '#fff3d6');
-  ctx.restore();
-  text(ctx, 'D U E L S', 640, 162, 40, '#ffb03a');
-  text(ctx, 'An open-hand duel across three attuned lanes. Read her hand. Commit yours. Watch them clash.',
-    640, 196, 15.5, CREAM, 'center', 600, 'Verdana, sans-serif');
+  text(ctx, '✦ CARDS OF THE ASHEN COURT ✦', 640, 52, 16, MUTED,
+    { font: 'Verdana, sans-serif', weight: 'bold' });
+  text(ctx, 'EMBERFALL', 640, 108, 74, '#fff3d6',
+    { weight: 'bold', glow: 'rgba(255,140,50,0.85)', glowBlur: 26 });
+  text(ctx, 'D U E L S', 640, 162, 40, '#ff7a3c', { weight: 'bold', glow: 'rgba(255,110,40,0.6)', glowBlur: 16 });
+  text(ctx, 'An open-hand duel across three singing lanes — read her cards, then commit yours.',
+    640, 196, 14.5, CREAM, { font: 'Verdana, sans-serif' });
 
-  // Fanned hero cards.
-  HERO_CARDS.forEach((id, i) => {
+  FAN.forEach((id, i) => {
     const cx = 640 + (i - 2) * 118;
     const cy = 292 + Math.abs(i - 2) * 10;
     ctx.save();
@@ -272,73 +332,87 @@ export function drawTitle(ctx, game, t) {
     ctx.restore();
   });
 
-  const b = PLAY_BTN;
-  const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-  g.addColorStop(0, '#ff9a4c'); g.addColorStop(1, '#c24e12');
+  const btn = BUTTONS.play;
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,150,50,0.85)';
+  ctx.shadowBlur = 18;
+  rr(ctx, btn.x, btn.y, btn.w, btn.h, 14);
+  const g = ctx.createLinearGradient(btn.x, btn.y, btn.x, btn.y + btn.h);
+  g.addColorStop(0, '#ffb347');
+  g.addColorStop(1, '#e85d1f');
   ctx.fillStyle = g;
-  rr(ctx, b.x, b.y, b.w, b.h, 14); ctx.fill();
-  ctx.strokeStyle = '#ffe9b8'; ctx.lineWidth = 2.4;
-  rr(ctx, b.x, b.y, b.w, b.h, 14); ctx.stroke();
-  text(ctx, '▶  BEGIN THE DUEL', b.x + b.w / 2, b.y + b.h / 2, 24, '#ffffff');
-  text(ctx, 'Mouse or keys 1–7 + Q/W/E · Enter ends your turn · 8 rounds · first to snuff the other lantern wins',
-    640, 460, 12.5, DIM, 'center', 600, 'Verdana, sans-serif');
-  // Suit legend.
-  ['ember', 'tide', 'bloom', 'void'].forEach((suit, i) => {
+  ctx.fill();
+  ctx.strokeStyle = '#ffe9b8';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+  text(ctx, 'BEGIN THE DUEL', 640, btn.y + btn.h / 2, 24, '#ffffff', { weight: 'bold' });
+
+  SUIT_KEYS.forEach((key, i) => {
     const x = 400 + i * 160;
-    drawSuitIcon(ctx, suit, x - 34, 436, 10, SUITS[suit].color);
-    text(ctx, SUITS[suit].name, x + 8, 436, 12, SUITS[suit].pale);
+    drawSuitIcon(ctx, key, x - 34, 436, 20);
+    text(ctx, SUITS[key].name, x + 8, 436, 13, SUITS[key].pale,
+      { font: 'Verdana, sans-serif', weight: 'bold' });
   });
+  text(ctx, 'Click a card, click a lane · keys 1–7 + Q/W/E · Enter ends the turn · M mute',
+    640, 460, 11.5, MUTED, { font: 'Verdana, sans-serif' });
 }
 
 export function drawEnd(ctx, game, t) {
-  drawTable(ctx, game, t);
   const won = game.phase === 'win';
-  ctx.fillStyle = won ? 'rgba(6,26,20,0.62)' : 'rgba(26,6,12,0.66)';
-  ctx.fillRect(0, 0, W, H);
-  if (won) {
-    // Frozen confetti sparks.
-    for (let i = 0; i < 90; i++) {
-      const x = (i * 137.5 + Math.sin(i * 2.3) * 30) % W;
-      const y = (i * 83.7 + t * (26 + (i % 5) * 9)) % H;
-      ctx.fillStyle = ['#ffd76e', '#ff7a3c', '#39c2d7', '#7ed957', '#b388ff'][i % 5];
-      ctx.save(); ctx.translate(x, y); ctx.rotate(i + t);
-      ctx.fillRect(-4, -1.6, 8, 3.2); ctx.restore();
-    }
-  } else {
-    for (let i = 0; i < 60; i++) {
-      const x = (i * 211.3) % W;
-      const y = (i * 61.9 + t * 14) % H;
-      ctx.fillStyle = 'rgba(200,190,190,0.5)';
-      ctx.beginPath(); ctx.arc(x, y, 1.6 + (i % 3), 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  panel(ctx, 390, 62, 500, 356, won ? 'rgba(8,34,26,0.94)' : 'rgba(34,10,18,0.94)');
-  drawPortrait(ctx, won ? 'you' : 'mira', 640, 136, 42);
+  drawTable(ctx, game, t);
   ctx.save();
-  ctx.shadowColor = won ? 'rgba(255,215,110,0.9)' : 'rgba(255,90,76,0.8)';
-  ctx.shadowBlur = 22;
-  text(ctx, won ? '★ VICTORY ★' : 'DEFEAT', 640, 206, 46, won ? '#ffd76e' : '#ff8a7a');
+  ctx.fillStyle = won ? 'rgba(10,50,30,0.55)' : 'rgba(40,10,24,0.62)';
+  ctx.fillRect(0, 0, W, H);
+  // Confetti for a win, falling ash for a loss.
+  for (let i = 0; i < 90; i++) {
+    const x = ((i * 137.5 + t * (won ? 26 : 12)) % W + W) % W;
+    const y = ((i * 89.3 + t * (won ? 60 : 34)) % H + H) % H;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(t * 2 + i);
+    ctx.fillStyle = won
+      ? ['#ffd24d', '#ff7a3c', '#39c2d7', '#7ed957', '#b388ff'][i % 5]
+      : 'rgba(190,180,185,0.7)';
+    ctx.fillRect(-3, -1.6, 6, 3.2);
+    ctx.restore();
+  }
   ctx.restore();
-  text(ctx, game.endReason || '', 640, 238, 15, CREAM, 'center', 600, 'Verdana, sans-serif');
-  const stats = [
-    ['Final life', `${Math.max(0, game.player.life)} ♥  —  ${Math.max(0, game.opp.life)} ♥`],
-    ['Lane stars', `${game.player.stars} ★  —  ${game.opp.stars} ★`],
-    ['Rounds', `${game.round} / ${MAX_ROUNDS}`],
+
+  panel(ctx, 390, 62, 500, 356, won ? 'rgba(10,34,28,0.94)' : 'rgba(34,14,24,0.94)');
+  drawPortrait(ctx, won ? 'player' : 'opp', 640, 136, 42);
+  text(ctx, won ? '★ VICTORY ★' : 'DEFEAT', 640, 206, 46, won ? GOLD : '#ff9d8a',
+    { weight: 'bold', glow: won ? 'rgba(255,190,60,0.7)' : 'rgba(255,90,90,0.5)', glowBlur: 18 });
+  fitText(ctx, game.endReason, 640, 238, 14, 460, CREAM, { font: 'Verdana, sans-serif' });
+
+  const rows = [
+    ['Final life', `${Math.max(0, game.player.life)} — ${Math.max(0, game.opp.life)}`],
+    ['Lane stars', `${game.player.stars} — ${game.opp.stars}`],
+    ['Rounds', String(game.round)],
     ['Damage dealt', String(game.damageDealt)],
     ['Score', String(game.score)],
   ];
-  stats.forEach(([k, v], i) => {
-    text(ctx, k, 545, 264 + i * 16, 12.5, DIM, 'right', 600, 'Verdana, sans-serif');
-    text(ctx, v, 565, 264 + i * 16, 13.5, CREAM, 'left');
+  rows.forEach(([label, value], i) => {
+    const y = 264 + i * 16;
+    text(ctx, label, 545, y, 13, MUTED, { font: 'Verdana, sans-serif', align: 'right' });
+    text(ctx, value, 565, y, 13.5, CREAM, { font: 'Verdana, sans-serif', weight: 'bold', align: 'left' });
   });
-  const b = AGAIN_BTN;
-  const g = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-  g.addColorStop(0, '#ff9a4c'); g.addColorStop(1, '#c24e12');
+
+  const btn = BUTTONS.again;
+  ctx.save();
+  ctx.shadowColor = 'rgba(255,150,50,0.8)';
+  ctx.shadowBlur = 14;
+  rr(ctx, btn.x, btn.y, btn.w, btn.h, 12);
+  const g = ctx.createLinearGradient(btn.x, btn.y, btn.x, btn.y + btn.h);
+  g.addColorStop(0, '#ffb347');
+  g.addColorStop(1, '#e85d1f');
   ctx.fillStyle = g;
-  rr(ctx, b.x, b.y, b.w, b.h, 12); ctx.fill();
-  ctx.strokeStyle = '#ffe9b8'; ctx.lineWidth = 2.2;
-  rr(ctx, b.x, b.y, b.w, b.h, 12); ctx.stroke();
-  text(ctx, '↻  DUEL AGAIN', b.x + b.w / 2, b.y + b.h / 2, 20, '#ffffff');
+  ctx.fill();
+  ctx.strokeStyle = '#ffe9b8';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+  text(ctx, 'DUEL AGAIN', 640, btn.y + btn.h / 2, 20, '#ffffff', { weight: 'bold' });
 }
 
 export function render(ctx, game, t) {
