@@ -1,68 +1,51 @@
-// Tiny WebAudio synth: no assets, lazy context (created on first user
-// gesture so autoplay policies never block), M toggles mute.
-
+// Tiny synthesized sound effects — no audio files, lazy AudioContext.
 let ctx = null;
-let muted = false;
-
-export function isMuted() { return muted; }
+export let muted = false;
 export function toggleMute() { muted = !muted; return muted; }
 
-function ensure() {
-  if (muted) return null;
-  try {
-    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
-    return ctx;
-  } catch {
-    return null;
-  }
+function ac() {
+  if (!ctx) { try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
+  if (ctx.state === 'suspended') ctx.resume();
+  return ctx;
 }
 
-function tone(freq, dur, type = 'sine', gain = 0.12, slideTo = null, delay = 0) {
-  const ac = ensure();
-  if (!ac) return;
-  const t0 = ac.currentTime + delay;
-  const osc = ac.createOscillator();
-  const g = ac.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, t0);
-  if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
-  g.gain.setValueAtTime(gain, t0);
-  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(g).connect(ac.destination);
-  osc.start(t0);
-  osc.stop(t0 + dur + 0.02);
+function tone(freq, dur = 0.12, type = 'sine', vol = 0.12, slide = 0, delay = 0) {
+  if (muted) return;
+  const a = ac(); if (!a) return;
+  const t0 = a.currentTime + delay;
+  const osc = a.createOscillator(), gain = a.createGain();
+  osc.type = type; osc.frequency.setValueAtTime(freq, t0);
+  if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
+  gain.gain.setValueAtTime(vol, t0);
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  osc.connect(gain).connect(a.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.02);
 }
 
-function noise(dur, gain = 0.08, delay = 0) {
-  const ac = ensure();
-  if (!ac) return;
-  const t0 = ac.currentTime + delay;
-  const len = Math.max(1, Math.floor(ac.sampleRate * dur));
-  const buf = ac.createBuffer(1, len, ac.sampleRate);
+function noise(dur = 0.15, vol = 0.1, delay = 0) {
+  if (muted) return;
+  const a = ac(); if (!a) return;
+  const t0 = a.currentTime + delay;
+  const buf = a.createBuffer(1, a.sampleRate * dur, a.sampleRate);
   const data = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-  const src = ac.createBufferSource();
-  src.buffer = buf;
-  const g = ac.createGain();
-  g.gain.value = gain;
-  const filter = ac.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = 900;
-  src.connect(filter).connect(g).connect(ac.destination);
+  for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+  const src = a.createBufferSource(); src.buffer = buf;
+  const gain = a.createGain(); gain.gain.value = vol;
+  const filter = a.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 900;
+  src.connect(filter).connect(gain).connect(a.destination);
   src.start(t0);
 }
 
 export const sfx = {
-  select() { tone(660, 0.07, 'triangle', 0.06); },
-  play() { tone(330, 0.12, 'triangle', 0.1, 520); noise(0.08, 0.04); },
-  draw() { tone(880, 0.06, 'sine', 0.05, 1180); },
-  clash() { noise(0.22, 0.14); tone(140, 0.25, 'square', 0.06, 70); },
-  hurt() { tone(220, 0.18, 'sawtooth', 0.07, 110); },
-  heal() { tone(523, 0.14, 'sine', 0.07); tone(784, 0.18, 'sine', 0.07, null, 0.09); },
-  star() { tone(1046, 0.12, 'triangle', 0.08); tone(1568, 0.16, 'triangle', 0.06, null, 0.07); },
-  error() { tone(160, 0.16, 'square', 0.06, 120); },
-  turn() { tone(440, 0.1, 'triangle', 0.07); tone(587, 0.12, 'triangle', 0.07, null, 0.08); },
-  win() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.28, 'triangle', 0.1, null, i * 0.13)); },
-  loss() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.32, 'sine', 0.1, null, i * 0.16)); },
+  select: () => tone(660, 0.07, 'triangle', 0.08),
+  play:   () => { tone(392, 0.1, 'triangle', 0.12); tone(587, 0.14, 'triangle', 0.1, 0, 0.05); noise(0.08, 0.05); },
+  draw:   () => tone(880, 0.08, 'sine', 0.06, 220),
+  clash:  () => { noise(0.22, 0.16); tone(140, 0.25, 'square', 0.07, -70); },
+  hurt:   () => tone(220, 0.2, 'sawtooth', 0.08, -110),
+  heal:   () => { tone(523, 0.12, 'sine', 0.09); tone(784, 0.18, 'sine', 0.09, 0, 0.09); },
+  star:   () => { tone(1047, 0.1, 'triangle', 0.1); tone(1568, 0.16, 'triangle', 0.08, 0, 0.07); },
+  error:  () => tone(160, 0.16, 'square', 0.07, -40),
+  turn:   () => tone(440, 0.1, 'triangle', 0.09, 110),
+  win:    () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.28, 'triangle', 0.12, 0, i * 0.13)),
+  loss:   () => [392, 330, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.11, 0, i * 0.15)),
 };

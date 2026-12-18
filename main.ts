@@ -1,16 +1,15 @@
-// Emberfall Duels — Cards of the Ashen Court (Node 22, standard library only).
-// An original open-hand three-lane card duel against Mira, the Ash Seer, who
-// lays both hands face-up: 20 champions across EMBER/TIDE/BLOOM/VOID suits,
-// lane attunement, six abilities, lane stars, 26 life, 8 rounds, a greedy
-// AI that reads your commitment, procedural canvas art and WebAudio synth.
-// The game is this directory's game/ folder — plain static files a desktop
-// browser loads offline (game/index.html and its ES modules, no library, no
-// network request). This program hands it in: it copies game/ and
-// screenshots/ from beside this file to /output and writes
-// /output/dossier.json, the summary the judge reads, with the vendored
-// make.fun library.
-// Serve locally with `node serve.ts` (http://localhost:8080); outside the
-// grader, MAKEFUN_OUTPUT_DIR stands in for /output: MAKEFUN_OUTPUT_DIR=out node main.ts
+// Emberfall Duels — Cards of the Ashen Court, an entry for make.fun's
+// best-card-game-20261218-0000 ("Make the best card game"). An original
+// open-hand three-lane card duel against Mira, the Ash Seer: plain static
+// files a desktop browser loads offline (game/index.html and its ES
+// modules, no library and no network request), and this program hands it
+// in. It copies game/ and screenshots/ from beside this file to /output
+// and writes /output/dossier.json, the summary the judge reads, with the
+// vendored make.fun library.
+//
+// Serve it locally with `node serve.ts`, then open http://localhost:8080.
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+//   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
